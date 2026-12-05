@@ -199,10 +199,16 @@ data_labelled <- data_raw |>
     employeeperformance = "Precomputed: employee performance (source unknown)"
   )
 
-val_labels(data_labelled$q13)
-val_labels(data_labelled$q11)
-val_labels(data_labelled$q37)
-var_label(data_labelled$q8)
+# Summary table of the corrected labels for a sample of fixed variables
+tibble(variable = c("q8", "q11", "q13", "q37")) |>
+  mutate(
+    variable_label = map_chr(variable, \(v) var_label(data_labelled[[v]])),
+    value_labels = map_chr(variable, \(v) {
+      labs <- val_labels(data_labelled[[v]])
+      str_c(labs, " = ", names(labs), collapse = "; ")
+    })
+  ) |>
+  gt()
 ```
 
 Notice that q8's variable label in the file ("statement frequency") duplicates q9's label, but q8 uses the very high to very low scale. How would you relabel it with `set_variable_labels()`?
@@ -536,5 +542,5 @@ data |>
 
 ## Appendix: GitHub Pages link
 
--   [View my GitHub Pages report](https://lewiswaddell.github.io/IC10-2-1/)
--   [GitHub Repo for Case 31](https://github.com/lewiswaddell/IC10-2-1)
+-   GitHub Pages report: <https://lewiswaddell.github.io/IC10-2-1/>
+-   GitHub repo: <https://github.com/lewiswaddell/IC10-2-1.git>
