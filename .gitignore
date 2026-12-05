@@ -1,0 +1,9 @@
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+
+# macOS resource-fork files from the external drive
+._*
+.DS_Store
+.quarto/

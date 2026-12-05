@@ -1,0 +1,540 @@
+---
+title: "Data Preparation Assignment"
+subtitle: "IC10-2-1: Case 31 Employees Federal Credit Union"
+author: "Leeann Lewis-Waddell"
+date: today
+format:
+  html:
+    output-file: index.html
+    toc: true
+    toc-depth: 3
+    toc-expand: 1
+    number-sections: true
+    code-fold: false
+    code-tools: true
+    embed-resources: true
+    theme: cosmo
+execute:
+  warning: false
+  message: false
+  echo: fenced
+---
+
+```{r}
+#| label: setup
+
+library(tidyverse)
+library(haven)
+library(labelled)
+library(janitor)
+library(sjPlot)
+library(psych)
+library(skimr)
+library(gt)
+set_theme(theme_minimal())
+```
+
+
+## Import and inspect the SPSS data
+
+```{r}
+#| label: import
+data_raw <- read_sav("Case 31 Data_efcu_1 (1).sav")
+```
+
+```{r}
+#| label: inspect
+dim(data_raw)
+names(data_raw)
+glimpse(data_raw)
+skim(data_raw)
+summary(data_raw)
+```
+
+### Questions to answer
+
+1.  How many rows and columns are in the imported data?
+2.  What are the variable names?
+3.  Which variables look like questionnaire items, and which look like precomputed variables?
+4.  What is the difference between a *variable label* and a *value label*?
+5.  Which variables contain missing values?
+
+::: {.callout-tip title="Answer"}
+1.  The file has **128 rows** (respondents) and **34 columns** (variables), as `dim()` shows.
+2.  The names are q3 to q27, q30 to q34, q37, q38, plus `OverallEmployeePerformace` and `employeeperformance`.
+3.  Every variable named `q` plus a number is a questionnaire item. `OverallEmployeePerformace` and `employeeperformance` are precomputed: they are not questions in the survey, they have no labels, and they take values like 2.75 and 4.25 that no single item can produce. Questions 1, 2, 28, 29, 35, 36, 39, and 40 are not in the file because they were screening, check-all, or open-ended questions.
+4.  A variable label describes the whole variable (q4 = "employees are helpful"). A value label describes what one numeric code means inside that variable (in q7, 1 = "Very High").
+5.  Only three variables have missing values: **q7 (10), q8 (21), and q37 (7)**. These are the three items that offer a "No Opinion" or "No answer" choice, so the missing values are most likely those responses.
+:::
+
+```{r}
+#| label: missing-raw
+data_raw |>
+  summarise(across(everything(), \(x) sum(is.na(x)))) |>
+  pivot_longer(everything(), names_to = "variable", values_to = "n_missing") |>
+  filter(n_missing > 0)
+```
+
+## Create a data dictionary
+
+```{r}
+#| label: dictionary
+data_dictionary <- tibble(
+  variable = names(data_raw),
+  variable_label = map_chr(data_raw, \(x) attr(x, "label") %||% ""),
+  class = map_chr(data_raw, \(x) class(x)[1]),
+  n_distinct = map_int(data_raw, n_distinct),
+  value_labels = map_chr(
+    data_raw,
+    \(x) {
+      labs <- attr(x, "labels")
+      if (is.null(labs)) "" else str_c(labs, "=", names(labs), collapse = "; ")
+    }
+  )
+)
+
+data_dictionary |> gt()
+```
+
+### Questions to answer
+
+1.  Which variables have clear, useful labels?
+2.  Which labels should be revised for readability in your report?
+3.  Which variables are nominal, ordinal, or approximately interval for this assignment? Explain at least three, using the questionnaire.
+4.  Which value labels are essential for interpreting the data, and which are predictable from the response scale?
+
+::: {.callout-tip title="Answer"}
+1.  **Clear labels:** q3 to q6 (employee items), q7 ("savings rates"), q10 ("statement accuracy"), q13 to q26 (each names a product, such as "new car loans"), and q30 to q34 are short but understandable.
+2.  **Labels to revise:** q8 is wrong ("statement frequency" duplicates q9; q8 asks about loan rates). Several labels are inconsistent in capitalization ("Employees are Courteous" vs. "employees are helpful"), use abbreviations ("CU", "IRA"), or are vague ("headquarter" for q38, "overall rating" for q37, which asks how well the Credit Union is managed and operated). The two precomputed variables have no labels at all.
+3.  **Measurement levels:**
+    -   **Nominal:** q11, q12, q27, q38 are yes/no. The numbers 1 and 2 only name the answer, so a mean has no meaning.
+    -   **Nominal (or ordinal at best):** q13 to q26 are awareness/use categories. They can be read as an order of familiarity, but they describe behavior, not a rating.
+    -   **Ordinal:** q7, q8, q10, and q37 are ranked (very high to very low; excellent to poor), but the gaps between labels are not guaranteed to be equal. q9 is also ordinal, but its best answer ("About right") is in the middle.
+    -   **Approximately interval:** q3 to q6 and q30 to q34 use the five-point strongly disagree to strongly agree scale, which is commonly treated as interval so means can be computed.
+4.  **Essential value labels:** q7, q8, q10, and q37, because 1 means the *highest* rate or *best* rating, which is the opposite of what a reader would guess. q9 (middle is best), q13 to q26 (three distinct categories), and the yes/no items also need labels. **Predictable labels:** the midpoints of the agreement scale (2 = Disagree, 3 = Uncertain, 4 = Agree) can be inferred from the two endpoint labels already in the file.
+:::
+
+## Improve the metadata with the case coding instructions
+
+### Coding instructions (Case Exhibit 31.2)
+
+| Response scale | Coding |
+|------------------------------------|------------------------------------|
+| Strongly disagree to strongly agree | Strongly disagree = 1; strongly agree = 5 |
+| Very high to very low | Very high = 1; very low = 5; no opinion = 6 |
+| Too often to never | Too often = 1; never = 5 |
+| Excellent to poor | Excellent = 1; poor = 4 |
+| Excellent to very poor | Excellent = 1; very poor = 5; no answer = 6 |
+| Yes/no | Yes = 1; no = 2; no answer = 3 |
+| Awareness/use | Aware and have used = 1; aware but have not used = 2; unaware = 3 |
+
+Matched to the questionnaire: q3 to q6 and q30 to q34 are agreement items; q7 and q8 use very high to very low; q9 is the frequency item; q10 is excellent to poor; q37 is excellent to very poor; q11, q12, q27, and q38 are yes/no; and q13 to q26 are awareness/use items.
+
+Which codes in the file have no label?
+
+::: {.callout-tip title="Answer"}
+-   **q3 to q6 and q30 to q34:** only 1 (Strongly Disagree) and 5 (Strongly Agree) are labeled. Codes 2, 3, and 4 have no labels.
+-   **q13 to q26:** code 3 ("Unaware") has no label, even though it is used in q13 to q25.
+-   **q11, q12, q27, q38:** code 3 ("No answer") has no label. This matters for q12, which actually contains 3s (22 respondents).
+-   **q37:** code 6 is labeled "No Opinion", but Exhibit 31.2 says 6 means "no answer" for the excellent to very poor scale. This is a mismatch rather than a missing label.
+-   The two precomputed variables have no variable or value labels.
+:::
+
+### Fixing Metadata Problems
+
+The chunk below adds the missing value labels from Exhibit 31.2, corrects q37's labels, fixes q8's variable label, and cleans up the wording of several variable labels.
+
+```{r}
+#| label: add-labels
+
+# Agreement (Likert-type) scale value labels
+five_pt_likert <- c(
+  "Strongly Disagree" = 1,
+  "Disagree" = 2,
+  "Uncertain" = 3,
+  "Agree" = 4,
+  "Strongly Agree" = 5
+)
+
+data_labelled <- data_raw |>
+  mutate(
+    across(c(q3:q6, q30:q34), \(x) add_value_labels(x, five_pt_likert)),
+    across(q13:q26, \(x) add_value_labels(x, "Unaware" = 3)),
+    across(c(q11, q12, q27, q38), \(x) add_value_labels(x, "No answer" = 3)),
+    q38 = set_value_labels(q38, c("Yes" = 1, "No" = 2, "No answer" = 3)),
+    q37 = set_value_labels(
+      q37,
+      c(
+        "Excellent" = 1,
+        "Good" = 2,
+        "Average" = 3,
+        "Poor" = 4,
+        "Very Poor" = 5,
+        "No answer" = 6
+      )
+    )
+  ) |>
+  set_variable_labels(
+    q3 = "Employees are courteous",
+    q4 = "Employees are helpful",
+    q5 = "Employees are professional",
+    q6 = "Employees are always available",
+    q7 = "Rates paid on share (savings) accounts",
+    q8 = "Rates charged on loans (borrowing)",
+    q9 = "Frequency of account statements",
+    q10 = "Accuracy of statements",
+    q11 = "Statements are easy to understand",
+    q12 = "Account information kept confidential",
+    q16 = "Individual retirement accounts (IRA)",
+    q17 = "MasterCard credit cards",
+    q27 = "Currently has a loan with the Credit Union",
+    q30 = "Credit Union loan rates are lower than other institutions",
+    q31 = "Credit Union keeps personal financial information confidential",
+    q32 = "Credit Union is prompt in processing loan applications",
+    q33 = "Credit Union services meet members' needs",
+    q34 = "Credit Union loan applications are simple and easy",
+    q37 = "Overall rating of how the Credit Union is managed and operated",
+    q38 = "Lives in the headquarters area",
+    OverallEmployeePerformace = "Precomputed: overall employee performance (source unknown)",
+    employeeperformance = "Precomputed: employee performance (source unknown)"
+  )
+
+val_labels(data_labelled$q13)
+val_labels(data_labelled$q11)
+val_labels(data_labelled$q37)
+var_label(data_labelled$q8)
+```
+
+Notice that q8's variable label in the file ("statement frequency") duplicates q9's label, but q8 uses the very high to very low scale. How would you relabel it with `set_variable_labels()`?
+
+::: {.callout-tip title="Answer"}
+The questionnaire asks q8: "What is your opinion about the rates the Credit Union is charging its members to borrow funds?" So q8 is about **loan rates**, not statements. I relabeled it in the chunk above:
+
+``` r
+data_labelled <- data_labelled |>
+  set_variable_labels(q8 = "Rates charged on loans (borrowing)")
+```
+:::
+
+## Create an analysis copy
+
+```{r}
+#| label: analysis-copy
+data <- data_labelled |>
+  select(matches("^q\\d+$"))
+
+names(data)
+```
+
+The check below shows what the precomputed variables actually contain.
+
+```{r}
+#| label: check-precomputed
+data_raw |>
+  mutate(mean_q3_q6 = rowMeans(pick(q3:q6))) |>
+  summarise(
+    same_as_each_other = all(OverallEmployeePerformace == employeeperformance),
+    same_as_mean_q3_q6 = all(abs(employeeperformance - mean_q3_q6) < 1e-9)
+  )
+```
+
+Explain why using an already computed index could be a problem when the purpose of this assignment is to evaluate and construct measures.
+
+::: {.callout-tip title="Answer"}
+A precomputed index skips the step this assignment is about: checking whether the items belong together before combining them. The file gives no documentation of how these two variables were built, so I cannot confirm whether items were reversed, how missing values were handled, or whether the items are reliable. The check above shows the two variables are identical to each other and equal the simple mean of q3 to q6, so they are a duplicate of an index I can rebuild and verify myself. Keeping them would also double count the same information. I dropped them from the analysis copy and kept them only in `data_raw` for reference.
+:::
+
+### Data-quality checks
+
+```{r}
+#| label: quality-checks
+data |>
+  mutate(across(everything(), as.numeric)) |>
+  pivot_longer(everything(), names_to = "variable") |>
+  summarise(
+    values_observed = str_c(sort(unique(value)), collapse = ", "),
+    n_missing = sum(is.na(value)),
+    pct_missing = round(mean(is.na(value)) * 100, 1),
+    .by = variable
+  ) |>
+  gt()
+```
+
+Compare these values with the questionnaire. Does any variable contain a value that the questionnaire does not define?
+
+::: {.callout-tip title="Answer"}
+No. Every observed value falls inside the codes defined in Exhibit 31.2. There are no zeros, negative numbers, or codes above the scale maximum. Two things still need attention:
+
+-   **q12** contains the code 3 ("No answer") for 22 respondents (17.2%). This is a valid code, but it is not a real yes or no answer, so it should be treated as missing in analysis.
+-   **q7, q8, q37** have missing values (7.8%, 16.4%, and 5.5%). No 6s ("No Opinion" / "No answer") remain, which suggests those responses were already stored as missing in the file.
+:::
+
+## Recode special responses and reverse-code items
+
+### "No Opinion" and "No answer" responses
+
+```{r}
+#| label: check-no-opinion
+data |>
+  summarise(across(c(q7, q8, q37), \(x) sum(x == 6, na.rm = TRUE)))
+```
+
+The count is 0, so the 6s were already converted to `NA` in the file (they match the missing counts in Section 1). The recode below is kept as a safeguard. I also apply the same rule to code 3 ("No answer") in the yes/no items, because it is not a substantive answer.
+
+```{r}
+#| label: recode-no-opinion
+data <- data |>
+  mutate(
+    across(c(q7, q8, q37), \(x) na_if(x, 6)),
+    across(c(q11, q12, q27, q38), \(x) na_if(x, 3))
+  )
+
+data |> count(q12)
+```
+
+### Reverse coding
+
+-   **Reverse-coded:** q7, q8, and q37 (1 to 5) and q10 (1 to 4), so that a larger number means a higher rate or a better rating.
+-   **Not reversed:** q9 (best answer is in the middle) and q13 to q26 (categories). The yes/no items are also categories.
+
+$$\text{reversed} = \text{minimum} + \text{maximum} - \text{original}$$
+
+```{r}
+#| label: reverse-code
+data <- data |>
+  mutate(
+    q7r = 6 - q7,
+    q8r = 6 - q8,
+    q10r = 5 - q10,
+    q37r = 6 - q37
+  ) |>
+  set_variable_labels(
+    q7r = "Savings rates (reversed: higher = higher rates paid)",
+    q8r = "Loan rates (reversed: higher = higher rates charged)",
+    q10r = "Statement accuracy (reversed: higher = better)",
+    q37r = "Overall rating (reversed: higher = better)"
+  ) |>
+  set_value_labels(
+    q7r = c("Very Low" = 1, "Low" = 2, "Average" = 3, "High" = 4, "Very High" = 5),
+    q8r = c("Very Low" = 1, "Low" = 2, "Average" = 3, "High" = 4, "Very High" = 5),
+    q10r = c("Poor" = 1, "Fair" = 2, "Good" = 3, "Excellent" = 4),
+    q37r = c("Very Poor" = 1, "Poor" = 2, "Average" = 3, "Good" = 4, "Excellent" = 5)
+  )
+```
+
+#### Questions to answer
+
+1.  Why is a reversal inappropriate for q9? How could you code q9 to answer "was the frequency about right?" instead?
+2.  Why should q13 to q26 not be reversed or averaged into one score? What would be a more appropriate way to summarize them?
+
+::: {.callout-tip title="Answer"}
+1.  **q9:** The best answer, "About right" (3), sits in the middle. Both ends ("Too often" and "Never") are unfavorable. Reversing would only swap one bad end for the other, so higher numbers would still not mean "better." A better approach is a yes/no variable for whether the frequency was about right (1 = about right, 0 = any other answer), shown in the chunk below. In this sample, 99 members said "About right" and 29 said "Not often enough."
+2.  **q13 to q26:** Each item is about a different product, and the answers are categories (used, aware but not used, unaware), not a rating from bad to good. Averaging would mix unrelated products into one number that has no clear meaning. A better summary is the percentage of members in each category for each product, or counts per member, such as the number of services each member has used.
+:::
+
+```{r}
+#| label: q9-about-right
+data <- data |>
+  mutate(q9_about_right = if_else(q9 == 3, 1, 0)) |>
+  set_variable_labels(q9_about_right = "Statement frequency was about right") |>
+  set_value_labels(q9_about_right = c("No" = 0, "Yes" = 1))
+
+data |> count(q9, q9_about_right)
+```
+
+#### Awareness Items as Ordinal Scale
+
+**Task:** Treat q13 to q26 as an ordinal scale and create reverse-coded versions, so that a higher number means more familiarity (3 = aware and have used, 1 = unaware).
+
+```{r}
+#| label: reverse-awareness
+data <- data |>
+  mutate(across(q13:q26, \(x) 4 - as.numeric(x), .names = "{.col}r"))
+
+awareness_labels <- c("Unaware" = 1, "Aware but have not used" = 2,
+                      "Aware and have used" = 3)
+
+for (v in paste0("q", 13:26, "r")) {
+  original <- str_remove(v, "r$")
+  data[[v]] <- labelled(
+    data[[v]],
+    labels = awareness_labels,
+    label = paste0(var_label(data[[original]]),
+                   " (reversed: higher = more familiar)")
+  )
+}
+
+data |> count(q13, q13r)
+data |> count(q26, q26r)
+```
+
+### Verify the recoding
+
+```{r}
+#| label: verify-recode
+data |> count(q7, q7r)
+data |> count(q8, q8r)
+data |> count(q10, q10r)
+data |> count(q37, q37r)
+```
+
+Checks:
+
+-   "No Opinion" / "No answer" is missing for q7, q8, and q37 (`NA` stays `NA` in the reversed columns);
+-   the lowest original value became the highest reversed value, and the highest became the lowest (for example, q37: 1 became 5, 5 became 1);
+-   missing values stayed missing; and
+-   larger reversed values now mean a higher rate (q7r, q8r) or a better rating (q10r, q37r).
+
+## Evaluate candidate multi-item measures
+
+1.  Employee proficiency: q3 through q6.
+2.  Operational effectiveness: q30 through q34.
+
+### Employee proficiency
+
+```{r}
+#| label: employee-alpha
+employee_items <- data |>
+  select(q3:q6) |>
+  remove_val_labels() |>
+  remove_var_label()
+
+employee_alpha <- psych::alpha(employee_items)
+employee_alpha
+```
+
+```{r}
+#| label: employee-fa
+employee_fa <- psych::fa(
+  employee_items,
+  nfactors = 1,
+  rotate = "none",
+  fm = "minres"
+)
+
+employee_fa$loadings
+employee_fa$communality
+```
+
+### Operational effectiveness
+
+```{r}
+#| label: operations-alpha
+operations_items <- data |>
+  select(q30:q34) |>
+  remove_val_labels() |>
+  remove_var_label()
+
+operations_alpha <- psych::alpha(operations_items)
+
+operations_alpha$total
+operations_alpha$alpha.drop
+operations_alpha$item.stats
+```
+
+```{r}
+#| label: operations-fa
+operations_fa <- psych::fa(
+  operations_items,
+  nfactors = 1,
+  rotate = "none",
+  fm = "minres"
+)
+
+operations_fa$loadings
+operations_fa$communality
+```
+
+```{r}
+#| label: operations-cor
+round(cor(operations_items), 2)
+```
+
+### Questions to answer
+
+1.  What is the reliability estimate (`raw_alpha`)?
+2.  Do the item-total statistics (`r.drop`) suggest every item contributes? Does any item correlate weakly or negatively with the rest?
+3.  Do the factor loadings support one common factor?
+4.  Is a one-factor interpretation reasonable given the item wording?
+5.  Do you recommend creating an index? Justify with both statistical evidence and substantive meaning.
+
+::: {.callout-tip title="Answer: Employee proficiency (q3 to q6)"}
+1.  **Reliability:** raw alpha = **0.87**, well above the 0.70 guideline.
+2.  **Item-total:** r.drop ranges from 0.66 (q3) to 0.82 (q4). Every item contributes, and none correlate weakly or negatively. Dropping any item lowers alpha (to 0.85 without q3, 0.79 without q4), so all four should stay. q4 ("helpful") is the strongest item.
+3.  **Factor loadings:** all four load above 0.70 (q3 0.72, q4 0.92, q5 0.79, q6 0.73), and the single factor explains **63%** of the variance. This supports one factor.
+4.  **Wording:** all four items describe the same thing, members' view of Credit Union employees (courteous, helpful, professional, available). One factor makes sense.
+5.  **Recommendation: create the index.** The statistics (high alpha, strong loadings) and the item wording both support averaging q3 to q6 into an employee proficiency index.
+:::
+
+::: {.callout-tip title="Answer: Operational effectiveness (q30 to q34)"}
+1.  **Reliability:** raw alpha = **0.54**, well below 0.70.
+2.  **Item-total:** r.drop is low for most items (q34 0.22, q33 0.22, q31 0.29, q30 0.32). Only q32 (0.48) is moderate. No item is negative, and all items are worded so that "agree" is favorable, so no item needs reversing. Dropping any one item does not raise alpha above 0.54, so the problem is the set as a whole, not one bad item.
+3.  **Factor loadings:** only q32 loads strongly (0.79). The rest load between 0.30 and 0.40, and the one factor explains only **23%** of the variance. This does not support one common factor.
+4.  **Wording:** the items measure different things: loan rate competitiveness (q30), confidentiality (q31), speed of loan processing (q32), whether services meet needs (q33, closer to satisfaction), and ease of loan applications (q34). Only q32 and q34 clearly describe operations, and they correlate the most with each other (0.39).
+5.  **Recommendation: do not create the index.** Both the statistics and the wording show these items are not one construct. I will analyze them one at a time. q32 is the best single measure of operational efficiency. q30 could be named something like "loan rate competitiveness," and q31 "perceived confidentiality."
+:::
+
+### Create indexes only when justified
+
+Only the employee proficiency index is created. The operational effectiveness index was removed for the reasons above.
+
+```{r}
+#| label: create-indexes
+data <- data |>
+  mutate(
+    employee_proficiency_index = rowMeans(pick(q3:q6), na.rm = TRUE),
+    across(ends_with("_index"), \(x) if_else(is.nan(x), NA_real_, x))
+  ) |>
+  set_variable_labels(
+    employee_proficiency_index = "Employee proficiency index (mean of q3 to q6; 1 = low, 5 = high)"
+  )
+```
+
+```{r}
+#| label: check-indexes
+data |>
+  select(ends_with("_index")) |>
+  summary()
+```
+
+## Report your data-preparation decisions
+
+::: {.callout-note title="Data Preparation Narrative"}
+**Import.** I read `Case 31 Data_efcu_1 (1).sav` with `haven::read_sav()`, which kept the SPSS variable and value labels. The file has 128 respondents and 34 variables.
+
+**Data dictionary.** The dictionary showed that most value labels were incomplete. The agreement items only labeled 1 and 5, the awareness items had no label for "Unaware" (3), the yes/no items had no label for "No answer" (3), and q37 labeled 6 as "No Opinion" while Exhibit 31.2 says "no answer." q8 had the wrong variable label ("statement frequency," copied from q9).
+
+**Labels added or corrected.** I added the full five-point agreement labels to q3 to q6 and q30 to q34, "Unaware" to q13 to q26, and "No answer" to the yes/no items. I relabeled q37 to match Exhibit 31.2, relabeled q8 as "Rates charged on loans (borrowing)," and rewrote unclear or inconsistent variable labels.
+
+**Variables kept or excluded.** I kept all questionnaire items (q3 to q38). I excluded `OverallEmployeePerformace` and `employeeperformance` from the analysis copy. They are undocumented, identical to each other, and equal the mean of q3 to q6, so I rebuilt that index myself after checking it.
+
+**Missing values.** Only q7 (10), q8 (21), and q37 (7) had missing values. No 6s remained, so the "No Opinion" and "No answer" responses were already stored as missing. I still applied the 6-to-missing recode as a safeguard. I also set code 3 ("No answer") to missing in the yes/no items, which affected 22 respondents on q12. No out-of-range values were found.
+
+**Reverse coding.** I reversed q7, q8, q37 (6 minus the value) and q10 (5 minus the value) into new variables ending in "r," so the originals stay intact. I verified each one with a cross-tabulation of old and new values. I did not reverse q9 (its best answer is the middle) and instead created `q9_about_right`. I did not reverse or average q13 to q26 for analysis, because they are categories, and created reversed ordinal versions (q13r to q26r) only for the ordinal-scale task.
+
+**Reliability and factor analysis.** Employee proficiency (q3 to q6) was reliable (alpha = 0.87) with all loadings above 0.70 and 63% variance explained. Operational effectiveness (q30 to q34) was not reliable (alpha = 0.54), only q32 loaded strongly, and one factor explained just 23% of the variance.
+
+**Index decisions.** I created `employee_proficiency_index`. I did not create an operational effectiveness index; those items will be analyzed individually.
+
+**Limitations.** Because the "No Opinion" codes were already converted to missing, I cannot tell a "No Opinion" from a skipped question. q8 has the most missing data (16.4%). q9 and q11 have very little variation. q8r runs in the opposite direction of favorability (higher = higher loan rates), so it must be interpreted carefully. The quick one-factor checks here are an initial step, not a full factor analysis.
+:::
+
+## Confirming Completeness of Data Wrangling with Data Dictionary
+
+```{r}
+#| label: final-dictionary
+data |> view_df()
+```
+
+## Save your work to a new SPSS file
+
+```{r}
+#| label: save-spss
+data |>
+  write_sav("Case31_Data_efcu_LLW_cleaned.sav")
+```
+
+## Appendix: GitHub Pages link
+
+-   [View my GitHub Pages report](https://lewiswaddell.github.io/IC10-2-1/)
+-   [GitHub Repo for Case 31](https://github.com/lewiswaddell/IC10-2-1)
